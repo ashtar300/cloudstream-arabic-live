@@ -1,0 +1,8 @@
+{
+    "name": "Arabic Live TV",
+    "description": "Arabic-language live TV channels from the public iptv-org lists.",
+    "manifestVersion": 1,
+    "pluginLists": [
+        "https://raw.githubusercontent.com/ashtar300/cloudstream-arabic-live/builds/plugins.json"
+    ]
+}
