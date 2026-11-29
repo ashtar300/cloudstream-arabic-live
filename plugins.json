@@ -1,0 +1,22 @@
+[
+    {
+        "iconUrl": "https://github.com/iptv-org.png",
+        "fileHash": "sha256-4304eb8bdee29a8cd89497ce59f99bfdb38fe034122163fdc1ac8b8ab6c6d9b4",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/ashtar300/cloudstream-arabic-live",
+        "fileSize": 44582,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "ashtar300"
+        ],
+        "tvTypes": [
+            "Live"
+        ],
+        "version": 7,
+        "internalName": "ArabicLiveTV",
+        "description": "Arabic-language live TV channels from the public iptv-org lists, grouped by category: news, general, entertainment, sports, religious.",
+        "url": "https://raw.githubusercontent.com/ashtar300/cloudstream-arabic-live/builds/ArabicLiveTV.cs3",
+        "name": "ArabicLiveTV"
+    }
+]
