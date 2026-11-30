@@ -41,8 +41,9 @@ object ChannelPlaylist {
             val line = raw.trim()
             when {
                 line.startsWith("#EXTINF") -> {
-                    pending = attribute.findAll(line.substringBefore(",")).associate { it.groupValues[1] to it.groupValues[2] }
-                    title = line.substringAfterLast(",", "").trim()
+                    val (head, name) = splitExtinf(line)
+                    pending = attribute.findAll(head).associate { it.groupValues[1] to it.groupValues[2] }
+                    title = name.trim()
                     options.clear()
                 }
                 line.startsWith("#EXTVLCOPT:") -> {
@@ -65,6 +66,20 @@ object ChannelPlaylist {
             }
         }
         return byKey.map { (key, entries) -> toChannel(key, entries) }
+    }
+
+    /**
+     * `#EXTINF:-1 a="x, y",Name, the channel` -> (`#EXTINF:-1 a="x, y"`, `Name, the channel`): split at
+     * the first comma outside quotes. Attribute values may hold commas (a browser user agent's
+     * `(KHTML, like Gecko)`), and so may the name.
+     */
+    fun splitExtinf(line: String): Pair<String, String> {
+        var quoted = false
+        line.forEachIndexed { index, char ->
+            if (char == '"') quoted = !quoted
+            if (char == ',' && !quoted) return line.substring(0, index) to line.substring(index + 1)
+        }
+        return line to ""
     }
 
     private fun toChannel(key: String, entries: List<Pair<Map<String, String>, ChannelStream>>): Channel {
@@ -161,6 +176,9 @@ object ChannelPlaylist {
         "Travel" to "سفر",
         "Weather" to "طقس",
         "Auto" to "سيارات",
+        "Interactive" to "تفاعلي",
+        "Public" to "قنوات عمومية",
+        "Woman" to "المرأة",
         UNDEFINED to "أخرى",
     )
 
