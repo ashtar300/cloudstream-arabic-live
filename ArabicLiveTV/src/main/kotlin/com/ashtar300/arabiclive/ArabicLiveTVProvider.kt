@@ -21,7 +21,9 @@ import com.lagradost.cloudstream3.utils.newExtractorLink
 /**
  * Arabic-language live TV from iptv-org's public playlist
  * (https://github.com/iptv-org/iptv: links to streams made public by their owners; nothing is hosted here).
- * The home page has one row per country; each channel's streams (its feeds and mirrors) are its links.
+ * The home page has one row per category (News, Sports…, named in the plugin's language); a channel
+ * with several categories is in each of their rows. Each channel's streams (its feeds and mirrors)
+ * are its links.
  */
 class ArabicLiveTVProvider : MainAPI() {
     override var mainUrl = "https://iptv-org.github.io"
@@ -60,11 +62,11 @@ class ArabicLiveTVProvider : MainAPI() {
         }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val rows = channels()
-            .groupBy { it.country }
-            .entries
-            .sortedWith(compareBy<Map.Entry<String, List<Channel>>>({ it.key.isEmpty() }, { -it.value.size }))
-            .map { (country, list) -> HomePageList(ChannelPlaylist.countryTitle(country), list.map(::toSearchResponse), false) }
+        val rows = ChannelPlaylist.categoryRows(channels())
+            // Channel logos are wide: horizontal images show them whole (official app and desktop alike).
+            .map { (category, list) ->
+                HomePageList(ChannelPlaylist.categoryTitle(category, lang), list.map(::toSearchResponse), isHorizontalImages = true)
+            }
         return newHomePageResponse(rows, false)
     }
 
@@ -72,17 +74,29 @@ class ArabicLiveTVProvider : MainAPI() {
         val words = query.trim().lowercase()
         if (words.isEmpty()) return emptyList()
         return channels()
-            .filter { it.name.lowercase().contains(words) || ChannelPlaylist.countryTitle(it.country).lowercase().contains(words) }
+            .filter { channel -> searchTexts(channel).any { it.lowercase().contains(words) } }
             .map(::toSearchResponse)
     }
+
+    /** What a search looks in: the name, the country and every category in Arabic and English. */
+    private fun searchTexts(channel: Channel): List<String> =
+        listOf(channel.name, ChannelPlaylist.countryTitle(channel.country)) +
+            channel.categories.flatMap(ChannelPlaylist::categoryNames)
 
     override suspend fun load(url: String): LoadResponse? {
         val key = url.substringAfter("#", "")
         val channel = channels().firstOrNull { it.key == key } ?: return null
+        val categories = channel.categories.map { ChannelPlaylist.categoryTitle(it, lang) }
         return newLiveStreamLoadResponse(channel.name, url, channel.key) {
             posterUrl = channel.logo
-            plot = "${ChannelPlaylist.countryTitle(channel.country)} · ${channel.category} · ${channel.streams.size} stream(s)"
-            tags = listOf(channel.category, ChannelPlaylist.countryTitle(channel.country))
+            plot = (
+                listOf(
+                    ChannelPlaylist.countryTitle(channel.country),
+                    categories.joinToString(" / "),
+                    "${channel.streams.size} stream(s)",
+                ) + channel.notes
+            ).joinToString(" · ")
+            tags = categories + ChannelPlaylist.countryTitle(channel.country)
         }
     }
 
