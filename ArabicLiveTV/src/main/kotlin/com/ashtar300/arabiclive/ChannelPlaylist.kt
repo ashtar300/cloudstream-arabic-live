@@ -108,22 +108,22 @@ object ChannelPlaylist {
             .ifEmpty { listOf(UNDEFINED) }
 
     /**
-     * The home rows: one per category, in [categoryRank] order; a channel with several categories
-     * is in each of their rows, channels in playlist order.
+     * The home rows: one per [HOME_GROUPS] entry that has channels, in that order. A channel is in
+     * the group of each of its categories ([homeGroupOf]), once per group, in playlist order.
      */
-    fun categoryRows(channels: List<Channel>): List<Pair<String, List<Channel>>> {
-        val rows = LinkedHashMap<String, MutableList<Channel>>()
-        channels.forEach { channel -> channel.categories.forEach { rows.getOrPut(it) { mutableListOf() }.add(channel) } }
-        return rows.entries
-            .sortedWith(compareBy<Map.Entry<String, MutableList<Channel>>>({ categoryRank(it.key) }, { it.key.lowercase(Locale.ROOT) }))
-            .map { it.key to it.value.toList() }
-    }
+    fun categoryRows(channels: List<Channel>): List<Pair<String, List<Channel>>> =
+        HOME_GROUPS.map { group -> group to channels.filter { group in homeGroups(it) } }
+            .filter { (_, list) -> list.isNotEmpty() }
 
-    /** Where a category's row goes: the [CATEGORY_ORDER] ones first, then the rest A–Z, `Undefined` last. */
-    fun categoryRank(category: String): Int = when {
-        category == UNDEFINED -> CATEGORY_ORDER.size + 1
-        else -> CATEGORY_ORDER.indexOf(category).let { if (it < 0) CATEGORY_ORDER.size else it }
-    }
+    /** The home groups of [channel]: its categories folded by [homeGroupOf], each once. */
+    fun homeGroups(channel: Channel): List<String> = channel.categories.map(::homeGroupOf).distinct()
+
+    /**
+     * The home group a category belongs to: a [HOME_GROUPS] category is its own group, the others
+     * fold into the nearest one ([FOLDED]), and anything else (Undefined, a new category) is General.
+     */
+    fun homeGroupOf(category: String): String =
+        if (category in HOME_GROUPS) category else FOLDED[category] ?: GENERAL
 
     /**
      * A category's name in the plugin's language: Arabic when [lang] is Arabic (`ar`, `ar-EG`…),
@@ -140,11 +140,40 @@ object ChannelPlaylist {
         listOfNotNull(categoryTitle(category, "en"), ARABIC_CATEGORIES[category])
 
     private const val UNDEFINED = "Undefined"
+    private const val GENERAL = "General"
+    private const val NEWS = "News"
+    private const val ENTERTAINMENT = "Entertainment"
 
-    /** The usual TV order of the main categories. */
-    private val CATEGORY_ORDER = listOf(
-        "News", "General", "Entertainment", "Series", "Movies", "Sports",
-        "Religious", "Kids", "Documentary", "Music",
+    /** The home rows, in this order: أخبار, عام, ترفيه, رياضة, دين. */
+    val HOME_GROUPS = listOf(NEWS, GENERAL, ENTERTAINMENT, "Sports", "Religious")
+
+    /** iptv-org's other categories and the home group each folds into. */
+    private val FOLDED = mapOf(
+        "Business" to NEWS,
+        "Legislative" to NEWS,
+        "Weather" to NEWS,
+        "Movies" to ENTERTAINMENT,
+        "Series" to ENTERTAINMENT,
+        "Music" to ENTERTAINMENT,
+        "Kids" to ENTERTAINMENT,
+        "Animation" to ENTERTAINMENT,
+        "Comedy" to ENTERTAINMENT,
+        "Family" to ENTERTAINMENT,
+        "Classic" to ENTERTAINMENT,
+        "Cooking" to ENTERTAINMENT,
+        "Lifestyle" to ENTERTAINMENT,
+        "Travel" to ENTERTAINMENT,
+        "Outdoor" to ENTERTAINMENT,
+        "Relax" to ENTERTAINMENT,
+        "Shop" to ENTERTAINMENT,
+        "Auto" to ENTERTAINMENT,
+        "Interactive" to ENTERTAINMENT,
+        "Woman" to ENTERTAINMENT,
+        "Documentary" to GENERAL,
+        "Education" to GENERAL,
+        "Culture" to GENERAL,
+        "Science" to GENERAL,
+        "Public" to GENERAL,
     )
 
     /** iptv-org's categories in Arabic. */

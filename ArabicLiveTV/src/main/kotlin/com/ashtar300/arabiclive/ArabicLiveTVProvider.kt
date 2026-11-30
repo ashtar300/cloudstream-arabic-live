@@ -21,8 +21,9 @@ import com.lagradost.cloudstream3.utils.newExtractorLink
 /**
  * Arabic-language live TV from iptv-org's public playlist
  * (https://github.com/iptv-org/iptv: links to streams made public by their owners; nothing is hosted here).
- * The home page has one row per category (News, Sports…, named in the plugin's language); a channel
- * with several categories is in each of their rows. Each channel's streams (its feeds and mirrors)
+ * The home page has five rows (News, General, Entertainment, Sports, Religious, named in the
+ * plugin's language); iptv-org's other categories fold into them (Movies -> Entertainment…), and a
+ * channel with several categories is in each of their rows. Each channel's streams (its feeds and mirrors)
  * are its links.
  */
 class ArabicLiveTVProvider : MainAPI() {
@@ -81,7 +82,7 @@ class ArabicLiveTVProvider : MainAPI() {
     /** What a search looks in: the name, the country and every category in Arabic and English. */
     private fun searchTexts(channel: Channel): List<String> =
         listOf(channel.name, ChannelPlaylist.countryTitle(channel.country)) +
-            channel.categories.flatMap(ChannelPlaylist::categoryNames)
+            (channel.categories + ChannelPlaylist.homeGroups(channel)).distinct().flatMap(ChannelPlaylist::categoryNames)
 
     override suspend fun load(url: String): LoadResponse? {
         val key = url.substringAfter("#", "")

@@ -1,6 +1,6 @@
 # Arabic Live TV for CloudStream
 
-A CloudStream plugin with Arabic-language live TV channels, one home row per category (News, Sports, Religious…), named in Arabic.
+A CloudStream plugin with Arabic-language live TV channels, five home rows by category, named in Arabic: أخبار, عام, ترفيه, رياضة, دين.
 
 Add this repository in CloudStream (Settings → Extensions → Add repository), or in the desktop app:
 

@@ -1,8 +1,8 @@
 // Use an integer for version numbers
-version = 3
+version = 4
 
 cloudstream {
-    description = "Arabic-language live TV channels from the public iptv-org lists, one row per category."
+    description = "Arabic-language live TV channels from the public iptv-org lists, grouped by category: news, general, entertainment, sports, religious."
     authors = listOf("ashtar300")
 
     /**
