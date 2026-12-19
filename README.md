@@ -10,12 +10,12 @@ https://raw.githubusercontent.com/ashtar300/cloudstream-arabic-live/master/repo.
 
 ## Where the channels come from
 
-The plugin reads [iptv-org](https://github.com/iptv-org/iptv)'s public Arabic-language playlists
-(`languages/ara.m3u`, `arb.m3u`, `arz.m3u`, `pga.m3u`) together with `api/streams.json` at run time,
-at most every 30 minutes, to include all available feeds and backup mirrors for each Arabic channel
-without duplicating channels across home rows or repeating stream URLs. Nothing is hosted here;
-iptv-org lists links to streams made public by their owners, and some are third-party mirrors,
-geo-blocked or not on 24/7.
+The plugin combines [iptv-org](https://github.com/iptv-org/iptv)'s public Arabic-language playlists
+(`languages/ara.m3u`, `arb.m3u`, `arz.m3u`, `pga.m3u`) and `api/streams.json` with
+[Free-TV/IPTV](https://github.com/Free-TV/IPTV)'s curated Arabic playlists at run time, at most every
+30 minutes, to include all available channels, feeds, and backup mirrors without repeating channels
+across home rows or duplicating stream URLs. Nothing is hosted here; both repositories list public
+streams, and some are third-party relays, geo-blocked, or not on 24/7.
 
 ## Building
 

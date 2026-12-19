@@ -20,12 +20,13 @@ import com.lagradost.cloudstream3.utils.newExtractorLink
 
 /**
  * Arabic-language live TV from iptv-org's public playlists and stream list
- * (https://github.com/iptv-org/iptv: links to streams made public by their owners; nothing is hosted here).
- * Combines iptv-org's Arabic language playlists (`ara`, `arb`, `arz`, `pga`) and enriches each channel's
- * Arabic feeds with all mirror streams from `api/streams.json`, deduplicated by channel and stream URL.
- * The home page has five rows (News, General, Entertainment, Sports, Religious, named in the plugin's
- * language); each channel appears in exactly one row to avoid repetition, while search matches all of
- * its categories.
+ * (https://github.com/iptv-org/iptv) plus Free-TV/IPTV's curated Arabic country/topic playlists
+ * (https://github.com/Free-TV/IPTV); nothing is hosted here.
+ * Combines iptv-org's Arabic playlists (`ara`, `arb`, `arz`, `pga`), enriches each channel's Arabic
+ * feeds with all mirror streams from `api/streams.json`, and merges Free-TV/IPTV without duplicating
+ * channels or stream URLs. The home page has five rows (News, General, Entertainment, Sports,
+ * Religious, named in the plugin's language); each channel appears in exactly one row to avoid
+ * repetition, while search matches all of its categories.
  */
 class ArabicLiveTVProvider : MainAPI() {
     override var mainUrl = "https://iptv-org.github.io"
@@ -60,13 +61,18 @@ class ArabicLiveTVProvider : MainAPI() {
         val texts = PLAYLISTS.mapNotNull { url ->
             runCatching { app.get(url, timeout = 30L).takeIf { it.isSuccessful }?.text }.getOrNull()
         }.filter { it.isNotBlank() }
-        if (texts.isEmpty()) return emptyList()
-        val base = ChannelPlaylist.parse(texts)
-        val streamsJson = runCatching {
+        val base = if (texts.isEmpty()) emptyList() else ChannelPlaylist.parse(texts)
+        val streamsJson = if (base.isEmpty()) null else runCatching {
             app.get(STREAMS_API, timeout = 30L).takeIf { it.isSuccessful }?.text
         }.getOrNull()
-        return if (streamsJson.isNullOrBlank()) base
+        val enriched = if (streamsJson.isNullOrBlank()) base
         else runCatching { ChannelPlaylist.mergeApiStreams(base, streamsJson) }.getOrDefault(base)
+
+        val freeTvTexts = FREE_TV_PLAYLISTS.mapNotNull { url ->
+            runCatching { app.get(url, timeout = 20L).takeIf { it.isSuccessful }?.text }.getOrNull()
+        }.filter { it.isNotBlank() }
+        return if (freeTvTexts.isEmpty()) enriched.sortedBy { it.name.lowercase() }
+        else runCatching { ChannelPlaylist.mergeFreeTvPlaylists(enriched, freeTvTexts) }.getOrDefault(enriched)
     }
 
     private fun channelUrl(channel: Channel) = "$PRIMARY_PLAYLIST#${channel.key}"
@@ -147,6 +153,17 @@ class ArabicLiveTVProvider : MainAPI() {
             "https://iptv-org.github.io/iptv/languages/pga.m3u",
         )
         const val STREAMS_API = "https://iptv-org.github.io/api/streams.json"
+        const val FREE_TV_BASE = "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists"
+        val FREE_TV_PLAYLISTS = listOf(
+            "$FREE_TV_BASE/playlist_egypt.m3u8",
+            "$FREE_TV_BASE/playlist_iraq.m3u8",
+            "$FREE_TV_BASE/playlist_lebanon.m3u8",
+            "$FREE_TV_BASE/playlist_qatar.m3u8",
+            "$FREE_TV_BASE/playlist_saudi_arabia.m3u8",
+            "$FREE_TV_BASE/playlist_united_arab_emirates.m3u8",
+            "$FREE_TV_BASE/playlist_zz_news_ar.m3u8",
+            "$FREE_TV_BASE/playlist_zz_documentaries_ar.m3u8",
+        )
         const val REFRESH_MS = 30 * 60 * 1000L
     }
 }

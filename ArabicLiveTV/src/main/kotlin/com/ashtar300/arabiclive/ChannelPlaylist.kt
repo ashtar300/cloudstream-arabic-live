@@ -34,6 +34,9 @@ object ChannelPlaylist {
     private val qualityValue = Regex("""^(\d{3,4})[pi]$""")
     private val bracketTags = Regex("""\s*\[[^\]]*]""")
     private val bracketNote = Regex("""\[([^\]]+)]""")
+    private val freeTvSymbols = Regex("""\s*[ⓈⓎⒼ]+""")
+    private val arabicWords = Regex("""[\u0600-\u06FF]+""")
+    private val nonAlnum = Regex("""[^a-z0-9]""")
     private val jsonFactory = JsonFactory()
 
     /** The channels of [text], in playlist order; entries without an address are skipped. */
@@ -218,6 +221,314 @@ object ChannelPlaylist {
         }
         return parts.joinToString(" ")
     }
+
+    /**
+     * Merges curated Arabic playlists from `Free-TV/IPTV` into [channels] without repeating channels
+     * or stream URLs.
+     *
+     * Entries that match an existing channel (by case-insensitive `tvg-id`, exact stream URL, or
+     * normalized name) are appended as backup mirror streams only when their URL is new. Unmatched
+     * Arabic channels (such as channels missing from iptv-org like MBC Action, MBC 2, Abu Dhabi /
+     * Dubai channels) are added once with inferred categories and sorted alphabetically with the rest.
+     * Non-direct YouTube links and non-Arabic channels from Free-TV country lists are skipped.
+     */
+    fun mergeFreeTvPlaylists(channels: List<Channel>, playlistTexts: List<String>): List<Channel> {
+        if (playlistTexts.isEmpty()) return channels
+
+        val result = channels.toMutableList()
+        val indexByKeyLower = HashMap<String, Int>(result.size * 2)
+        val indexByUrl = HashMap<String, Int>(result.size * 2)
+        val indexByName = HashMap<String, Int>(result.size * 2)
+
+        fun registerChannel(idx: Int, channel: Channel) {
+            indexByKeyLower[channel.key.lowercase(Locale.ROOT)] = idx
+            for (s in channel.streams) indexByUrl[s.url] = idx
+            for (norm in normalizedNameVariants(channel.name)) {
+                indexByName.putIfAbsent(norm, idx)
+            }
+        }
+
+        result.forEachIndexed(::registerChannel)
+
+        val entries = parseRawEntries(playlistTexts)
+        for (entry in entries) {
+            val url = entry.url
+            if (isUnsupportedStreamUrl(url) || entry.rawTitle.contains('Ⓨ')) continue
+
+            val baseId = entry.tvgId?.substringBefore("@")?.trim()?.ifBlank { null }
+            val aliasedId = baseId?.let { FREE_TV_KEY_ALIASES[it.lowercase(Locale.ROOT)] } ?: baseId
+            val cleanedTitle = cleanFreeTvTitle(entry.rawTitle)
+            if (cleanedTitle.isBlank()) continue
+            val isGeoBlocked = entry.rawTitle.contains('Ⓖ')
+
+            val existingIdx = findExistingChannelIndex(
+                aliasedId = aliasedId,
+                url = url,
+                rawTitle = entry.rawTitle,
+                cleanedTitle = cleanedTitle,
+                indexByKeyLower = indexByKeyLower,
+                indexByUrl = indexByUrl,
+                indexByName = indexByName,
+            )
+
+            if (existingIdx != null) {
+                val existing = result[existingIdx]
+                if (existing.streams.any { it.url == url }) continue
+                val streamLabel = buildFreeTvStreamLabel(cleanedTitle, isGeoBlocked)
+                val added = ChannelStream(
+                    label = streamLabel,
+                    url = url,
+                    quality = qualityTag.find(entry.rawTitle)?.groupValues?.get(1)?.toIntOrNull(),
+                    referrer = entry.referrer,
+                    userAgent = entry.userAgent,
+                    feedId = entry.tvgId,
+                )
+                val combined = existing.streams + added
+                val updated = existing.copy(
+                    logo = existing.logo ?: entry.logo,
+                    streams = disambiguateLabels(combined),
+                    notes = commonNotes(combined.map { it.label }),
+                )
+                result[existingIdx] = updated
+                indexByUrl[url] = existingIdx
+                continue
+            }
+
+            if (isNonArabicFreeTvChannel(aliasedId, cleanedTitle)) continue
+
+            val country = aliasedId?.let(::countryOf)?.ifBlank { null }
+                ?: entry.country?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.length == 2 }
+                ?: ""
+            val key = uniqueFreeTvKey(aliasedId, cleanedTitle, country, indexByKeyLower)
+            val categories = inferFreeTvCategories(key, cleanedTitle, entry.groupTitle)
+            val streamLabel = buildFreeTvStreamLabel(cleanedTitle, isGeoBlocked)
+            val stream = ChannelStream(
+                label = streamLabel,
+                url = url,
+                quality = qualityTag.find(entry.rawTitle)?.groupValues?.get(1)?.toIntOrNull(),
+                referrer = entry.referrer,
+                userAgent = entry.userAgent,
+                feedId = entry.tvgId,
+            )
+            val newChannel = Channel(
+                key = key,
+                name = cleanedTitle,
+                logo = entry.logo,
+                categories = categories,
+                country = country,
+                streams = listOf(stream),
+                notes = commonNotes(listOf(streamLabel)),
+            )
+            val newIdx = result.size
+            result.add(newChannel)
+            registerChannel(newIdx, newChannel)
+        }
+
+        return result.sortedBy { it.name.lowercase(Locale.ROOT) }
+    }
+
+    private data class RawM3uEntry(
+        val tvgId: String?,
+        val logo: String?,
+        val groupTitle: String?,
+        val country: String?,
+        val referrer: String?,
+        val userAgent: String?,
+        val rawTitle: String,
+        val url: String,
+    )
+
+    private fun parseRawEntries(texts: List<String>): List<RawM3uEntry> {
+        val out = ArrayList<RawM3uEntry>()
+        for (text in texts) {
+            var pending: Map<String, String>? = null
+            var title = ""
+            val options = HashMap<String, String>()
+            for (raw in text.lineSequence()) {
+                val line = raw.trim()
+                when {
+                    line.startsWith("#EXTINF") -> {
+                        val (head, name) = splitExtinf(line)
+                        pending = attribute.findAll(head).associate { it.groupValues[1] to it.groupValues[2] }
+                        title = name.trim()
+                        options.clear()
+                    }
+                    line.startsWith("#EXTVLCOPT:") -> {
+                        val option = line.removePrefix("#EXTVLCOPT:")
+                        options[option.substringBefore("=")] = option.substringAfter("=")
+                    }
+                    line.isNotEmpty() && !line.startsWith("#") && pending != null -> {
+                        val attrs = pending
+                        out.add(
+                            RawM3uEntry(
+                                tvgId = attrs["tvg-id"]?.ifBlank { null },
+                                logo = attrs["tvg-logo"]?.ifBlank { null },
+                                groupTitle = attrs["group-title"]?.ifBlank { null },
+                                country = attrs["tvg-country"]?.ifBlank { null },
+                                referrer = attrs["http-referrer"]?.ifBlank { null } ?: options["http-referrer"],
+                                userAgent = attrs["http-user-agent"]?.ifBlank { null } ?: options["http-user-agent"],
+                                rawTitle = title,
+                                url = line,
+                            ),
+                        )
+                        pending = null
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private fun isUnsupportedStreamUrl(url: String): Boolean {
+        val lower = url.lowercase(Locale.ROOT)
+        return lower.contains("youtube.com/") || lower.contains("youtu.be/")
+    }
+
+    private fun cleanFreeTvTitle(rawTitle: String): String {
+        val stripped = rawTitle
+            .replace(freeTvSymbols, "")
+            .replace(qualityTag, "")
+            .replace(bracketTags, "")
+            .replace(arabicWords, "")
+            .trim()
+        return stripped.ifBlank { cleanName(rawTitle.replace(freeTvSymbols, "")) }
+    }
+
+    private fun buildFreeTvStreamLabel(cleanedTitle: String, isGeoBlocked: Boolean): String =
+        if (isGeoBlocked && !cleanedTitle.contains("[Geo-blocked]")) "$cleanedTitle [Geo-blocked]" else cleanedTitle
+
+    private fun normalizedNameVariants(name: String): List<String> {
+        val variants = LinkedHashSet<String>()
+        fun addNormalized(raw: String) {
+            val base = raw.lowercase(Locale.ROOT)
+                .replace(Regex("""\btelevision\b"""), "tv")
+                .replace(Regex("""\bchannel\b"""), "")
+                .replace(nonAlnum, "")
+            if (base.isEmpty()) return
+            variants.add(base)
+            if (base.endsWith("iya")) variants.add(base.dropLast(3) + "ia")
+            if (base.endsWith("tv") && base.length > 4) variants.add(base.dropLast(2))
+        }
+        val withoutSymbols = name.replace(freeTvSymbols, "").replace(qualityTag, "").replace(bracketTags, "")
+        addNormalized(withoutSymbols.replace(arabicWords, ""))
+        if (withoutSymbols.contains("العربية")) {
+            addNormalized(withoutSymbols.replace("العربية", " arabic ").replace(arabicWords, ""))
+        }
+        return variants.toList()
+    }
+
+    private fun findExistingChannelIndex(
+        aliasedId: String?,
+        url: String,
+        rawTitle: String,
+        cleanedTitle: String,
+        indexByKeyLower: Map<String, Int>,
+        indexByUrl: Map<String, Int>,
+        indexByName: Map<String, Int>,
+    ): Int? {
+        // Check exact URL first (catches rebranded channels like Wanasah -> MBC Mood).
+        indexByUrl[url]?.let { return it }
+        // Check normalized names before tvg-id collision (handles Free-TV's duplicate AbuDhabiSports2.ae ID).
+        val titleNorms = normalizedNameVariants(rawTitle) + normalizedNameVariants(cleanedTitle)
+        if (aliasedId != null) {
+            val byId = indexByKeyLower[aliasedId.lowercase(Locale.ROOT)]
+            if (byId != null) {
+                // Only merge by ID if it isn't a known Free-TV duplicate-ID typo for a different numbered channel.
+                val idTailDigit = aliasedId.substringBeforeLast(".").lastOrNull()?.takeIf { it.isDigit() }
+                val nameTailDigit = cleanedTitle.lastOrNull()?.takeIf { it.isDigit() }
+                if (idTailDigit == null || nameTailDigit == null || idTailDigit == nameTailDigit) {
+                    return byId
+                }
+            }
+        }
+        for (norm in titleNorms) {
+            indexByName[norm]?.let { return it }
+        }
+        return null
+    }
+
+    private fun uniqueFreeTvKey(
+        aliasedId: String?,
+        cleanedTitle: String,
+        country: String,
+        indexByKeyLower: Map<String, Int>,
+    ): String {
+        val candidate = if (aliasedId != null && !indexByKeyLower.containsKey(aliasedId.lowercase(Locale.ROOT))) {
+            // Fix Free-TV's typo where "Abu Dhabi Sports 1" carries tvg-id "AbuDhabiSports2.ae".
+            val idTailDigit = aliasedId.substringBeforeLast(".").lastOrNull()?.takeIf { it.isDigit() }
+            val nameTailDigit = cleanedTitle.lastOrNull()?.takeIf { it.isDigit() }
+            if (idTailDigit != null && nameTailDigit != null && idTailDigit != nameTailDigit) null else aliasedId
+        } else {
+            null
+        }
+        if (candidate != null) return candidate
+
+        val slug = cleanedTitle.replace(Regex("""[^A-Za-z0-9]"""), "").ifBlank { "Channel" }
+        val base = if (country.isNotEmpty()) "$slug.${country.lowercase(Locale.ROOT)}" else slug
+        if (!indexByKeyLower.containsKey(base.lowercase(Locale.ROOT))) return base
+        var n = 2
+        while (indexByKeyLower.containsKey("${base}_$n".lowercase(Locale.ROOT))) n++
+        return "${base}_$n"
+    }
+
+    private fun isNonArabicFreeTvChannel(aliasedId: String?, cleanedTitle: String): Boolean {
+        if (aliasedId != null && aliasedId.lowercase(Locale.ROOT) in FREE_TV_EXCLUDED_IDS) return true
+        val lower = cleanedTitle.lowercase(Locale.ROOT)
+        return Regex("""\b(english|persia|persian|kurdish|turkmen|turkmeneli|french)\b""").containsMatchIn(lower)
+    }
+
+    private fun inferFreeTvCategories(key: String, name: String, groupTitle: String?): List<String> {
+        FREE_TV_CHANNEL_CATEGORIES[key.lowercase(Locale.ROOT)]?.let { return it }
+        val group = groupTitle?.trim().orEmpty()
+        if (group.contains("News", ignoreCase = true)) return listOf(NEWS)
+        if (group.contains("Documentar", ignoreCase = true)) return listOf("Documentary")
+        val lower = name.lowercase(Locale.ROOT)
+        return when {
+            Regex("""\b(sport|sports|racing)\b""").containsMatchIn(lower) -> listOf(SPORTS)
+            Regex("""\b(news|al\s*ghad|al\s*aan|al-?hurra|falestinona)\b""").containsMatchIn(lower) -> listOf(NEWS)
+            Regex("""\b(quran|qur'an|sunnah|noor\s+dubai|noursat|coptic|aghapy|aliman)\b""").containsMatchIn(lower) -> listOf(RELIGIOUS)
+            Regex("""\b(mbc\s*2|movies|cinema)\b""").containsMatchIn(lower) -> listOf("Movies")
+            Regex("""\b(mbc\s*action|drama|variety)\b""").containsMatchIn(lower) -> listOf(ENTERTAINMENT)
+            Regex("""\b(music|tarab|aghani|mood|wanasah)\b""").containsMatchIn(lower) -> listOf("Music")
+            Regex("""\b(zaman|classic)\b""").containsMatchIn(lower) -> listOf("Classic")
+            Regex("""\b(cartoon|kids|spacetoon|mbc\s*3)\b""").containsMatchIn(lower) -> listOf("Kids")
+            Regex("""\b(national\s+geographic|documentary)\b""").containsMatchIn(lower) -> listOf("Documentary")
+            else -> listOf(GENERAL)
+        }
+    }
+
+    /** Known Free-TV/IPTV IDs that map to an existing iptv-org canonical channel key. */
+    private val FREE_TV_KEY_ALIASES = mapOf(
+        "dwarabic.de" to "DW.de",
+        "wanasah.ae" to "MBCMood.sa",
+        "mbcmasr1.eg" to "MBCMasr.eg",
+        "mbcmax.ae" to "MBCMax.sa",
+        "rotanacinema.eg" to "RotanaCinemaEgypt.eg",
+        "aljazeerachannel.qa" to "AlJazeera.qa",
+        "aljazeerachannel2.qa" to "AlJazeera2.qa",
+        "mtv.lb" to "MTVLebanon.lb",
+        "alrafidaintv.iq" to "AlRafidainTV.tr",
+    )
+
+    /** Non-Arabic channels present in Free-TV country playlists. */
+    private val FREE_TV_EXCLUDED_IDS = setOf(
+        "hudatv.eg",
+        "noursatenglish.lb",
+        "mbcpersia.ae",
+        "turkmenelitv.iq",
+    )
+
+    /** Explicit iptv-org-compatible categories for known Free-TV channels. */
+    private val FREE_TV_CHANNEL_CATEGORIES = mapOf(
+        "mbc2.ae" to listOf("Movies"),
+        "mbcaction.ae" to listOf(ENTERTAINMENT),
+        "baynounahtv.ae" to listOf("Culture"),
+        "alaantv.ae" to listOf(NEWS),
+        "nationalgeographicabudhabi.ae" to listOf("Documentary"),
+        "noordubai.ae" to listOf(RELIGIOUS),
+        "dubaizaman.ae" to listOf("Classic"),
+        "dijlahtarab.iq" to listOf("Music"),
+    )
 
     /** Numbers duplicate stream labels within one channel (`Label`, `Label #2`, `Label #3`…). */
     fun disambiguateLabels(streams: List<ChannelStream>): List<ChannelStream> {

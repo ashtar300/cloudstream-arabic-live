@@ -1,5 +1,5 @@
 // Use an integer for version numbers
-version = 5
+version = 6
 
 cloudstream {
     description = "Arabic-language live TV channels from the public iptv-org lists, grouped by category: news, general, entertainment, sports, religious."
