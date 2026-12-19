@@ -19,12 +19,13 @@ import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.newExtractorLink
 
 /**
- * Arabic-language live TV from iptv-org's public playlist
+ * Arabic-language live TV from iptv-org's public playlists and stream list
  * (https://github.com/iptv-org/iptv: links to streams made public by their owners; nothing is hosted here).
- * The home page has five rows (News, General, Entertainment, Sports, Religious, named in the
- * plugin's language); iptv-org's other categories fold into them (Movies -> Entertainment…), and a
- * channel with several categories is in each of their rows. Each channel's streams (its feeds and mirrors)
- * are its links.
+ * Combines iptv-org's Arabic language playlists (`ara`, `arb`, `arz`, `pga`) and enriches each channel's
+ * Arabic feeds with all mirror streams from `api/streams.json`, deduplicated by channel and stream URL.
+ * The home page has five rows (News, General, Entertainment, Sports, Religious, named in the plugin's
+ * language); each channel appears in exactly one row to avoid repetition, while search matches all of
+ * its categories.
  */
 class ArabicLiveTVProvider : MainAPI() {
     override var mainUrl = "https://iptv-org.github.io"
@@ -32,7 +33,7 @@ class ArabicLiveTVProvider : MainAPI() {
     override var lang = "ar"
     override val hasMainPage = true
     override val supportedTypes = setOf(TvType.Live)
-    override val mainPage = mainPageOf(PLAYLIST to "Arabic Live TV")
+    override val mainPage = mainPageOf(PRIMARY_PLAYLIST to "Arabic Live TV")
 
     /** The parsed playlist and when it was read; replaced whole, so readers never see half of it. */
     private class Snapshot(val channels: List<Channel>, val readAtMs: Long)
@@ -41,20 +42,34 @@ class ArabicLiveTVProvider : MainAPI() {
     private var snapshot = Snapshot(emptyList(), 0L)
 
     /**
-     * The playlist's channels, downloaded at most once per [REFRESH_MS]; an older copy is kept if a
-     * refresh fails. Two calls at the same moment may both download it, which is harmless.
+     * The Arabic playlists' channels enriched with backup/mirror streams, downloaded at most once per
+     * [REFRESH_MS]; an older copy is kept if a refresh fails. Two calls at the same moment may both
+     * download it, which is harmless.
      */
     private suspend fun channels(): List<Channel> {
         val current = snapshot
         val now = System.currentTimeMillis()
         if (current.channels.isNotEmpty() && now - current.readAtMs <= REFRESH_MS) return current.channels
-        val fresh = runCatching { ChannelPlaylist.parse(app.get(PLAYLIST, timeout = 30L).text) }.getOrNull()
+        val fresh = runCatching { fetchChannels() }.getOrNull()
         if (fresh.isNullOrEmpty()) return current.channels
         snapshot = Snapshot(fresh, now)
         return fresh
     }
 
-    private fun channelUrl(channel: Channel) = "$PLAYLIST#${channel.key}"
+    private suspend fun fetchChannels(): List<Channel> {
+        val texts = PLAYLISTS.mapNotNull { url ->
+            runCatching { app.get(url, timeout = 30L).takeIf { it.isSuccessful }?.text }.getOrNull()
+        }.filter { it.isNotBlank() }
+        if (texts.isEmpty()) return emptyList()
+        val base = ChannelPlaylist.parse(texts)
+        val streamsJson = runCatching {
+            app.get(STREAMS_API, timeout = 30L).takeIf { it.isSuccessful }?.text
+        }.getOrNull()
+        return if (streamsJson.isNullOrBlank()) base
+        else runCatching { ChannelPlaylist.mergeApiStreams(base, streamsJson) }.getOrDefault(base)
+    }
+
+    private fun channelUrl(channel: Channel) = "$PRIMARY_PLAYLIST#${channel.key}"
 
     private fun toSearchResponse(channel: Channel): SearchResponse =
         newLiveSearchResponse(channel.name, channelUrl(channel), TvType.Live) {
@@ -124,7 +139,14 @@ class ArabicLiveTVProvider : MainAPI() {
     }
 
     private companion object {
-        const val PLAYLIST = "https://iptv-org.github.io/iptv/languages/ara.m3u"
+        const val PRIMARY_PLAYLIST = "https://iptv-org.github.io/iptv/languages/ara.m3u"
+        val PLAYLISTS = listOf(
+            PRIMARY_PLAYLIST,
+            "https://iptv-org.github.io/iptv/languages/arb.m3u",
+            "https://iptv-org.github.io/iptv/languages/arz.m3u",
+            "https://iptv-org.github.io/iptv/languages/pga.m3u",
+        )
+        const val STREAMS_API = "https://iptv-org.github.io/api/streams.json"
         const val REFRESH_MS = 30 * 60 * 1000L
     }
 }
