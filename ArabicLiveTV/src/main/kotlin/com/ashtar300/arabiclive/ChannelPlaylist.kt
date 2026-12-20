@@ -37,6 +37,8 @@ object ChannelPlaylist {
     private val freeTvSymbols = Regex("""\s*[ⓈⓎⒼ]+""")
     private val arabicWords = Regex("""[\u0600-\u06FF]+""")
     private val nonAlnum = Regex("""[^a-z0-9]""")
+    private val trailingCopyNumber = Regex("""\s+#\d+$""")
+    private val ipHostUrl = Regex("""^https?://\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:/|$)""", RegexOption.IGNORE_CASE)
     private val jsonFactory = JsonFactory()
 
     /** The channels of [text], in playlist order; entries without an address are skipped. */
@@ -529,6 +531,38 @@ object ChannelPlaylist {
         "dubaizaman.ae" to listOf("Classic"),
         "dijlahtarab.iq" to listOf("Music"),
     )
+
+    /**
+     * Reorders streams within each multi-stream channel so working official/HTTPS mirrors appear
+     * ahead of broken third-party relays (such as `omxx.net`), raw-IP HTTP links, and geo-blocked
+     * feeds, while keeping every stream available as a fallback.
+     */
+    fun prioritizeStreams(channels: List<Channel>): List<Channel> =
+        channels.map { channel ->
+            if (channel.streams.size <= 1) return@map channel
+            val ordered = channel.streams
+                .sortedWith(
+                    compareBy<ChannelStream> { isDeprioritizedHost(it.url) }
+                        .thenBy { it.label.contains("[Geo-blocked]", ignoreCase = true) }
+                        .thenBy { !it.url.startsWith("https://", ignoreCase = true) }
+                        .thenBy { ipHostUrl.containsMatchIn(it.url) }
+                        .thenBy { it.label.contains("[Not 24/7]", ignoreCase = true) }
+                        .thenByDescending { it.quality ?: 0 },
+                )
+                .map { stream ->
+                    val baseLabel = stream.label.replace(trailingCopyNumber, "")
+                    if (baseLabel == stream.label) stream else stream.copy(label = baseLabel)
+                }
+            channel.copy(streams = disambiguateLabels(ordered))
+        }
+
+    private fun isDeprioritizedHost(url: String): Boolean {
+        val host = url.substringAfter("://", "").substringBefore("/").substringBefore(":").lowercase(Locale.ROOT)
+        return DEPRIORITIZED_HOST_SUFFIXES.any { suffix -> host == suffix || host.endsWith(".$suffix") }
+    }
+
+    /** Third-party relay hosts known to return 403/fail frequently; pushed after working mirrors. */
+    private val DEPRIORITIZED_HOST_SUFFIXES = listOf("omxx.net")
 
     /** Numbers duplicate stream labels within one channel (`Label`, `Label #2`, `Label #3`…). */
     fun disambiguateLabels(streams: List<ChannelStream>): List<ChannelStream> {

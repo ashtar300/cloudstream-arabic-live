@@ -71,8 +71,9 @@ class ArabicLiveTVProvider : MainAPI() {
         val freeTvTexts = FREE_TV_PLAYLISTS.mapNotNull { url ->
             runCatching { app.get(url, timeout = 20L).takeIf { it.isSuccessful }?.text }.getOrNull()
         }.filter { it.isNotBlank() }
-        return if (freeTvTexts.isEmpty()) enriched.sortedBy { it.name.lowercase() }
+        val combined = if (freeTvTexts.isEmpty()) enriched.sortedBy { it.name.lowercase() }
         else runCatching { ChannelPlaylist.mergeFreeTvPlaylists(enriched, freeTvTexts) }.getOrDefault(enriched)
+        return ChannelPlaylist.prioritizeStreams(combined)
     }
 
     private fun channelUrl(channel: Channel) = "$PRIMARY_PLAYLIST#${channel.key}"
