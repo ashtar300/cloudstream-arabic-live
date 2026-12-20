@@ -8,6 +8,15 @@ Add this repository in CloudStream (Settings → Extensions → Add repository),
 https://raw.githubusercontent.com/ashtar300/cloudstream-arabic-live/master/repo.json
 ```
 
+## Disclaimer
+
+**This repository does not host, store, stream, proxy, rebroadcast, or distribute any TV channels, video files, or copyrighted media.**
+
+- No media streams or channel URLs are stored in this repository.
+- This project only contains open-source client code for CloudStream that fetches and parses publicly available third-party M3U playlists ([iptv-org/iptv](https://github.com/iptv-org/iptv) and [Free-TV/IPTV](https://github.com/Free-TV/IPTV)) directly on the user's device at runtime.
+- The maintainers of this repository have no affiliation with, and no control over, any external stream providers or the availability, legality, or content of third-party streams.
+- All trademarks, logos, and channel names belong to their respective owners. Any copyright, DMCA, or content removal requests should be directed to the upstream stream hosts or the respective public playlist maintainers.
+
 ## Where the channels come from
 
 The plugin combines [iptv-org](https://github.com/iptv-org/iptv)'s public Arabic-language playlists
